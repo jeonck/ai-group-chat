@@ -111,6 +111,28 @@
   #input:focus { border-color: var(--accent); }
   #sendBtn { padding: 10px 20px; font-size: 15px; border-radius: 12px; }
   .hint { font-size: 12px; color: var(--muted); padding: 0 16px 8px; background: #fff; }
+  #tokenOverlay {
+    position: fixed; inset: 0; z-index: 10;
+    background: rgba(28,30,33,.55);
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px;
+  }
+  #tokenOverlay[hidden] { display: none; }
+  .token-card {
+    background: #fff; border-radius: 16px; padding: 22px;
+    max-width: 380px; width: 100%;
+    box-shadow: 0 8px 30px rgba(0,0,0,.25);
+  }
+  .token-card h2 { margin: 0 0 8px; font-size: 18px; }
+  .token-card p { margin: 0 0 14px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+  .token-row { display: flex; gap: 8px; }
+  #tokenInput {
+    flex: 1; font-family: inherit; font-size: 15px;
+    border: 1px solid #cfd8e3; border-radius: 10px; padding: 10px 12px;
+    outline: none; min-width: 0;
+  }
+  #tokenInput:focus { border-color: var(--accent); }
+  #tokenSaveBtn { padding: 10px 18px; font-size: 15px; border-radius: 10px; }
 </style>
 </head>
 <body>
@@ -144,6 +166,17 @@
 </footer>
 <div class="hint" id="hint"></div>
 
+<div id="tokenOverlay" hidden>
+  <div class="token-card">
+    <h2 id="tokenTitle"></h2>
+    <p id="tokenDesc"></p>
+    <div class="token-row">
+      <input id="tokenInput" type="password" autocomplete="off">
+      <button id="tokenSaveBtn" class="primary" type="button"></button>
+    </div>
+  </div>
+</div>
+
 <script>
 'use strict';
 
@@ -163,6 +196,10 @@ const STRINGS = {
     needTopic: '토론 주제를 입력하거나 먼저 메시지를 보내세요.',
     copied: '대화를 복사했습니다.',
     cleared: '대화를 지웠습니다.',
+    tokenTitle: '토큰이 필요합니다',
+    tokenDesc: '서버가 토큰을 요구합니다. 맥에서 서버를 실행할 때 정한 TOKEN 값을 입력하세요. 한 번 입력하면 이 브라우저에 저장됩니다.',
+    tokenPlaceholder: '토큰 입력',
+    tokenSave: '저장',
     langBtn: 'EN',
   },
   en: {
@@ -180,6 +217,10 @@ const STRINGS = {
     needTopic: 'Type a topic or send a message first.',
     copied: 'Transcript copied.',
     cleared: 'Chat cleared.',
+    tokenTitle: 'Token required',
+    tokenDesc: 'The server requires a token. Enter the TOKEN value set when the server was started on the Mac. It is saved in this browser after that.',
+    tokenPlaceholder: 'Enter token',
+    tokenSave: 'Save',
     langBtn: '한국어',
   },
 };
@@ -203,6 +244,37 @@ const notedUnavailable = new Set();
 
 const $ = (id) => document.getElementById(id);
 const t = () => STRINGS[lang];
+
+/* ---------- access token (phone access) ---------- */
+// First visit from the phone carries ?token=... — remember it, then scrub
+// it from the visible URL so it doesn't linger in history/screenshots.
+(function captureTokenFromUrl() {
+  const params = new URLSearchParams(location.search);
+  const fromUrl = params.get('token');
+  if (fromUrl) {
+    localStorage.setItem('aigc-token', fromUrl);
+    params.delete('token');
+    const rest = params.toString();
+    history.replaceState(null, '', location.pathname + (rest ? '?' + rest : ''));
+  }
+})();
+
+function apiFetch(path, options) {
+  const opts = options || {};
+  const headers = Object.assign({}, opts.headers || {});
+  const token = localStorage.getItem('aigc-token');
+  if (token) headers['x-token'] = token;
+  return fetch(path, Object.assign({}, opts, { headers: headers }));
+}
+
+function showTokenPanel() {
+  $('tokenOverlay').hidden = false;
+  $('tokenInput').focus();
+}
+
+function hideTokenPanel() {
+  $('tokenOverlay').hidden = true;
+}
 
 function persist() {
   localStorage.setItem('ai-group-chat-messages', JSON.stringify(messages));
@@ -314,7 +386,7 @@ function transcriptForServer() {
 async function askOne(participant, topic) {
   showTyping(participant);
   try {
-    const res = await fetch('/api/ask', {
+    const res = await apiFetch('/api/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -323,8 +395,12 @@ async function askOne(participant, topic) {
         topic: topic || undefined,
       }),
     });
-    const data = await res.json();
     hideTyping(participant);
+    if (res.status === 401) {
+      showTokenPanel();
+      return;
+    }
+    const data = await res.json();
     if (data.error) {
       addSystem(participant.name + ': ' + data.error, true);
     } else {
@@ -500,20 +576,36 @@ function applyLang() {
   $('sendBtn').textContent = t().send;
   $('input').placeholder = t().placeholder;
   $('hint').textContent = t().hint;
+  $('tokenTitle').textContent = t().tokenTitle;
+  $('tokenDesc').textContent = t().tokenDesc;
+  $('tokenInput').placeholder = t().tokenPlaceholder;
+  $('tokenSaveBtn').textContent = t().tokenSave;
   renderChips();
   persist();
 }
 
-async function init() {
+async function loadParticipants() {
   try {
-    const res = await fetch('/api/participants');
+    const res = await apiFetch('/api/participants');
+    if (res.status === 401) {
+      participants = [];
+      renderChips();
+      showTokenPanel();
+      return false;
+    }
     participants = await res.json();
   } catch (e) {
     participants = [];
   }
+  renderChips();
+  return true;
+}
+
+async function init() {
   applyLang();
   for (const m of messages) renderMessage(m);
   scrollToBottom();
+  await loadParticipants();
   $('input').focus();
 }
 
@@ -531,6 +623,22 @@ $('input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     onSend();
+  }
+});
+
+async function onTokenSave() {
+  const value = $('tokenInput').value.trim();
+  if (!value) return;
+  localStorage.setItem('aigc-token', value);
+  $('tokenInput').value = '';
+  hideTokenPanel();
+  await loadParticipants();
+}
+$('tokenSaveBtn').addEventListener('click', onTokenSave);
+$('tokenInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    onTokenSave();
   }
 });
 
