@@ -1,0 +1,1 @@
+{"participants":[{"args":["-p","{prompt}"],"avatar":"C","color":"#d97757","command":"claude","id":"claude","name":"Claude"},{"args":["-p","{prompt}"],"avatar":"G","color":"#4285f4","command":"gemini","id":"gemini","name":"Gemini"},{"args":["exec","{prompt}"],"avatar":"M","color":"#7c5cff","command":"muse","id":"muse","name":"Muse"}],"scratchDir":"./scratch","timeoutSeconds":180}
